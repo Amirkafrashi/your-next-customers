@@ -1,5 +1,5 @@
 #!/usr/bin/expect -f
-set timeout 900
+set timeout 1200
 
 if {![info exists env(LEADGEN_DEPLOY_PASSWORD)] || $env(LEADGEN_DEPLOY_PASSWORD) eq ""} {
   puts "Set LEADGEN_DEPLOY_PASSWORD and LEADGEN_DEPLOY_HOST"
@@ -17,39 +17,50 @@ set service "your-next-customers"
 set root [file dirname [file dirname [info script]]]
 set archive "/tmp/your-next-customers.tar.gz"
 
-proc ssh_cmd {host password cmd} {
-  spawn ssh -o StrictHostKeyChecking=no $host $cmd
+proc ssh_run {host password cmd} {
+  after 2000
+  spawn ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 $host $cmd
   expect {
     -re "(?i)password:" { send "$password\r"; exp_continue }
     eof
   }
   catch wait result
-  return [lindex $result 3]
-}
-
-proc scp_file {host password local remote} {
-  spawn scp -o StrictHostKeyChecking=no $local ${host}:$remote
-  expect {
-    -re "(?i)password:" { send "$password\r"; exp_continue }
-    eof
-  }
-  catch wait result
-  return [lindex $result 3]
+  set code [lindex $result 3]
+  if {$code != 0} { exit $code }
 }
 
 puts ">>> Packaging..."
 exec bash -c "cd $root && tar czf $archive --exclude=node_modules --exclude=.next --exclude=.env --exclude=.git ."
 
-puts ">>> Deploying to $host..."
-ssh_cmd $host $password "mkdir -p $app_dir"
-scp_file $host $password $archive /tmp/your-next-customers.tar.gz
-ssh_cmd $host $password "test -f $app_dir/.env && cp $app_dir/.env /tmp/ync.env.bak || true; rm -rf $app_dir && mkdir -p $app_dir && tar xzf /tmp/your-next-customers.tar.gz -C $app_dir && rm /tmp/your-next-customers.tar.gz; test -f /tmp/ync.env.bak && mv /tmp/ync.env.bak $app_dir/.env"
-
-puts ">>> Running remote setup (build may take several minutes)..."
-spawn ssh -o StrictHostKeyChecking=no $host "DEPLOY_APP_DIR=$app_dir DEPLOY_PORT=$port DEPLOY_SERVICE_NAME=$service bash $app_dir/deploy/remote-setup.sh"
+puts ">>> Uploading archive..."
+after 3000
+spawn scp -o StrictHostKeyChecking=no -o ServerAliveInterval=30 $archive ${host}:/tmp/your-next-customers.tar.gz
 expect {
   -re "(?i)password:" { send "$password\r"; exp_continue }
   eof
+}
+catch wait result
+set scp_code [lindex $result 3]
+if {$scp_code != 0} {
+  puts "SCP failed with code $scp_code"
+  exit $scp_code
+}
+
+puts ">>> Extracting on server..."
+ssh_run $host $password "mkdir -p $app_dir && test -f $app_dir/.env && cp $app_dir/.env /tmp/ync.env.bak || true; rm -rf $app_dir && mkdir -p $app_dir && tar xzf /tmp/your-next-customers.tar.gz -C $app_dir && rm -f /tmp/your-next-customers.tar.gz; test -f /tmp/ync.env.bak && mv /tmp/ync.env.bak $app_dir/.env; echo 'NEXT_PUBLIC_SITE_URL=https://openlead.airus.us' > $app_dir/.env"
+
+puts ">>> Running remote setup (npm install + build)..."
+after 3000
+spawn ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 $host "DEPLOY_APP_DIR=$app_dir DEPLOY_PORT=$port DEPLOY_SERVICE_NAME=$service bash $app_dir/deploy/remote-setup.sh"
+expect {
+  -re "(?i)password:" { send "$password\r"; exp_continue }
+  eof
+}
+catch wait result
+set setup_code [lindex $result 3]
+if {$setup_code != 0} {
+  puts "Remote setup failed with code $setup_code"
+  exit $setup_code
 }
 
 puts "\n>>> Deploy finished: https://openlead.airus.us"

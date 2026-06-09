@@ -22,7 +22,7 @@ fi
 
 echo ">>> Node $(node -v) npm $(npm -v)"
 
-npm ci --omit=dev=false
+npm ci
 npm run build
 
 # Standalone output paths
