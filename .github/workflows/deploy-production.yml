@@ -1,0 +1,38 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [production, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ync-production
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy to VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_ENVIRONMENT: production
+          DEPLOY_APP_DIR: /opt/your-next-customers
+          DEPLOY_PORT: "8787"
+          DEPLOY_SERVICE_NAME: your-next-customers
+        run: |
+          chmod +x deploy/deploy.sh deploy/remote-setup.sh
+          bash deploy/deploy.sh
+
+      - name: Health check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          curl -sf "https://openlead.airus.us/" -o /dev/null
+          echo "Production OK: https://openlead.airus.us"

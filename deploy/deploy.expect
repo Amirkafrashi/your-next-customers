@@ -1,0 +1,55 @@
+#!/usr/bin/expect -f
+set timeout 900
+
+if {![info exists env(LEADGEN_DEPLOY_PASSWORD)] || $env(LEADGEN_DEPLOY_PASSWORD) eq ""} {
+  puts "Set LEADGEN_DEPLOY_PASSWORD and LEADGEN_DEPLOY_HOST"
+  exit 1
+}
+if {![info exists env(LEADGEN_DEPLOY_HOST)] || $env(LEADGEN_DEPLOY_HOST) eq ""} {
+  set env(LEADGEN_DEPLOY_HOST) "root@216.128.156.32"
+}
+
+set password $env(LEADGEN_DEPLOY_PASSWORD)
+set host $env(LEADGEN_DEPLOY_HOST)
+set app_dir "/opt/your-next-customers"
+set port "8787"
+set service "your-next-customers"
+set root [file dirname [file dirname [info script]]]
+set archive "/tmp/your-next-customers.tar.gz"
+
+proc ssh_cmd {host password cmd} {
+  spawn ssh -o StrictHostKeyChecking=no $host $cmd
+  expect {
+    -re "(?i)password:" { send "$password\r"; exp_continue }
+    eof
+  }
+  catch wait result
+  return [lindex $result 3]
+}
+
+proc scp_file {host password local remote} {
+  spawn scp -o StrictHostKeyChecking=no $local ${host}:$remote
+  expect {
+    -re "(?i)password:" { send "$password\r"; exp_continue }
+    eof
+  }
+  catch wait result
+  return [lindex $result 3]
+}
+
+puts ">>> Packaging..."
+exec bash -c "cd $root && tar czf $archive --exclude=node_modules --exclude=.next --exclude=.env --exclude=.git ."
+
+puts ">>> Deploying to $host..."
+ssh_cmd $host $password "mkdir -p $app_dir"
+scp_file $host $password $archive /tmp/your-next-customers.tar.gz
+ssh_cmd $host $password "test -f $app_dir/.env && cp $app_dir/.env /tmp/ync.env.bak || true; rm -rf $app_dir && mkdir -p $app_dir && tar xzf /tmp/your-next-customers.tar.gz -C $app_dir && rm /tmp/your-next-customers.tar.gz; test -f /tmp/ync.env.bak && mv /tmp/ync.env.bak $app_dir/.env"
+
+puts ">>> Running remote setup (build may take several minutes)..."
+spawn ssh -o StrictHostKeyChecking=no $host "DEPLOY_APP_DIR=$app_dir DEPLOY_PORT=$port DEPLOY_SERVICE_NAME=$service bash $app_dir/deploy/remote-setup.sh"
+expect {
+  -re "(?i)password:" { send "$password\r"; exp_continue }
+  eof
+}
+
+puts "\n>>> Deploy finished: https://openlead.airus.us"
